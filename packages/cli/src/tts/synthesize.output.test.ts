@@ -25,7 +25,7 @@ vi.mock("node:child_process", async (importOriginal) => {
   const fs = await import("node:fs");
   const failed = (message: string, more: object) => Object.assign(new Error(message), more);
   // What the script does for each text; any other text writes the audio and reports it.
-  const scripted: Record<string, (staged: string, args: string[]) => void> = {
+  const scripted: Record<string, (staged: string, args: string[]) => string | void> = {
     "quiet-exit": (_staged, args) => {
       throw failed(`Command failed: python ${args.join(" ")}`, {
         stderr: "",
@@ -41,6 +41,18 @@ vi.mock("node:child_process", async (importOriginal) => {
     "no-start": () => {
       throw failed("spawn E2BIG", { stderr: undefined });
     },
+    "cut-off report": (staged) => {
+      fs.writeFileSync(staged, AUDIO);
+      return '{"outputPath": "/ou';
+    },
+    "empty report": (staged) => {
+      fs.writeFileSync(staged, AUDIO);
+      return "null";
+    },
+    "hollow report": (staged) => {
+      fs.writeFileSync(staged, AUDIO);
+      return "{}";
+    },
     "no-file": (staged) => void scriptRuns.push(staged),
     fail: (staged) => {
       scriptRuns.push(staged);
@@ -54,8 +66,10 @@ vi.mock("node:child_process", async (importOriginal) => {
     if (args[0]! in probes) return probes[args[0]!];
     const staged = args[6]!;
     const run = scripted[args[3]!];
-    if (run) run(staged, args);
-    else {
+    if (run) {
+      const printed = run(staged, args);
+      if (printed) return printed;
+    } else {
       scriptRuns.push(staged);
       fs.writeFileSync(staged, AUDIO);
     }
@@ -210,6 +224,18 @@ describe("synthesize: the output file", () => {
 
     expect(readFileSync(output, "utf8")).toBe(AUDIO);
   });
+
+  it.each(["cut-off report", "empty report", "hollow report"])(
+    "keeps the recording there after a %s",
+    async (text) => {
+      writeFileSync(output, "old audio");
+
+      await expect(synthesize(text, output)).rejects.toThrow("its metadata could not be read");
+
+      expect(readFileSync(output, "utf8")).toBe("old audio");
+      expect(readdirSync(dir).sort()).toEqual(["other.txt", "speech.wav"]);
+    },
+  );
 
   it.skipIf(WINDOWS)(
     "leaves the output name and the folder as they were when the script fails",
